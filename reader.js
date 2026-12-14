@@ -150,3 +150,79 @@ applyPreferences(preferences,false);filterReferences();queueUpdate(false);
   if(old.length){const optional=document.createElement('details');optional.className='technical-archive';optional.dataset.annotationIgnore='';const summary=document.createElement('summary');summary.textContent=en?'Optional technical cross-references':'可选：相关技术记录';optional.append(summary);old[0].before(route,optional);for(const n of old)optional.append(n)}
  }
 })();
+
+
+/* Show GitHub's per-asset download count for our managed Release links.
+   Reading a count sends no analytics event and never changes the download URL. */
+(() => {
+  'use strict';
+  if (window.__OFFLINE_MATH__ || window.top !== window.self ||
+      location.origin !== 'https://lijieokok-hub.github.io' ||
+      !location.pathname.startsWith('/understanding-math/')) return;
+  const allowed = new Set(['understanding-math', 'lijieokok-hub.github.io']);
+  const cache = new Map();
+  const en = document.documentElement.lang.toLowerCase().startsWith('en');
+  const number = new Intl.NumberFormat(en ? 'en-US' : 'zh-CN');
+
+  function parse(link) {
+    let url, parts;
+    try {
+      url = new URL(link.href);
+      parts = url.pathname.split('/').slice(1).map(decodeURIComponent);
+    } catch { return null; }
+    const [owner, repo, releases, download, tag, asset] = parts;
+    if (url.origin !== 'https://github.com' || parts.length !== 6 ||
+        owner !== 'lijieokok-hub' || !allowed.has(repo) ||
+        releases !== 'releases' || download !== 'download' ||
+        !tag || tag.includes('/') || !asset || asset.includes('/')) return null;
+    return {repo, tag, asset};
+  }
+
+  function load(repo, tag) {
+    const key = repo + '/' + tag;
+    if (!cache.has(key)) {
+      const endpoint = 'https://api.github.com/repos/lijieokok-hub/' +
+        encodeURIComponent(repo) + '/releases/tags/' + encodeURIComponent(tag);
+      cache.set(key, fetch(endpoint, {credentials:'omit', referrerPolicy:'no-referrer',
+        redirect:'error', headers:{Accept:'application/vnd.github+json'}}).then(r => {
+        if (!r.ok) return null;
+        return r.json();
+      }).then(data => Array.isArray(data?.assets) ? data.assets : null).catch(() => null));
+    }
+    return cache.get(key);
+  }
+
+  for (const link of document.querySelectorAll('a[href]')) {
+    if (link.closest('[hidden], [aria-hidden="true"]') ||
+        link.nextElementSibling?.classList.contains('asset-download-count')) continue;
+    let target = parse(link);
+    let fallback = false;
+    if (!target && /^\/understanding-math\/(?:en\/)?reading-01\.html$/.test(location.pathname)) {
+      const local = new URL(link.href);
+      const asset = local.pathname.match(/^\/understanding-math\/(oscillation-handout\.(?:pdf|tex))$/)?.[1];
+      if (local.origin === location.origin && asset && !local.search && !local.hash) {
+        target = {repo:'understanding-math',tag:'oscillation-handout-v1',asset};
+        fallback = true;
+      }
+    }
+    if (!target) continue;
+    load(target.repo, target.tag).then(assets => {
+      const asset = assets?.find(item => item.name === target.asset);
+      if (!Number.isSafeInteger(asset?.download_count) || asset.download_count < 0 ||
+          !link.isConnected) return;
+      if (fallback) {
+        const url = 'https://github.com/lijieokok-hub/' + target.repo + '/releases/download/' + target.tag + '/' + target.asset;
+        if (asset.browser_download_url !== url) return;
+        link.href = url;
+      }
+      const badge = document.createElement('small');
+      badge.className = 'asset-download-count';
+      badge.dataset.annotationIgnore = '';
+      badge.textContent = en ? ' · Downloads: ' + number.format(asset.download_count) :
+        ' · 下载次数：' + number.format(asset.download_count);
+      badge.title = en ? 'Total requests counted by GitHub for this Release asset; not unique users.' :
+        'GitHub 对此发布附件统计的累计下载次数，不代表下载人数。';
+      link.after(badge);
+    });
+  }
+})();
