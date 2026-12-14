@@ -1,0 +1,42 @@
+name: Count downloads for the public oscillation handout
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/public-handout-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: public-oscillation-handout-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish only the two existing public handout files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TARGET: e4af43b853fa8752666eeff435c871d4034020c4
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=oscillation-handout-v1
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release view "$tag" --json assets --jq '.assets[].name'
+            exit 0
+          fi
+          cd "$(mktemp -d)"
+          for name in oscillation-handout.pdf oscillation-handout.tex; do
+            curl --fail --silent --show-error --location --max-time 30 \
+              "https://lijieokok-hub.github.io/understanding-math/$name" -o "$name"
+          done
+          printf '%s\n' \
+            '810570a52d90c269b6fc9c03dbb40a073038d811e9a570d0de50d82495efdca8  oscillation-handout.pdf' \
+            'e459fc5ab85a63e6c14d2bc3519d58d66c30b5594aaa9ed86a0931ca74b7e7aa  oscillation-handout.tex' \
+            | sha256sum --check --strict
+          gh release create "$tag" oscillation-handout.pdf oscillation-handout.tex \
+            --target "$RELEASE_TARGET" --latest=false --title '振荡控制与逐点收敛｜讲义附件' \
+            --notes '数学·理解站上已公开的同一讲义及其 LaTeX 源码，仅改用有下载计数的附件地址。'
